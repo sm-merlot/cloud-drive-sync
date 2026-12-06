@@ -1,0 +1,93 @@
+name: Changeset check
+
+# Fails a PR that changes shipping code without adding a changeset.
+#
+# A forgotten changeset has one symptom: a release that silently leaves the
+# change out. A failing check makes the author decide: add a changeset, or say
+# the PR ships nothing by adding the `no-changeset` label. See
+# .changeset/README.md for what needs one.
+#
+# "Shipping code" is anything that ends up in the Obsidian plugin or the Tauri
+# app: their sources and package manifests, the shared core they bundle, and
+# the root lockfile. CI, tests, tooling and docs do not, so a PR touching only
+# those passes without either. Same paths as scripts/renovate-changeset.js.
+
+on:
+  pull_request:
+    branches: [main]
+    # labeled/unlabeled so adding or removing `no-changeset` re-runs the check.
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changeset:
+    # The Version Packages PR consumes changesets rather than adding them.
+    # Branches in this repo only: a fork's PR never reaches the homelab runner.
+    if: >-
+      github.event.pull_request.head.ref != 'changeset-release/main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: homelab-1gb
+    # The ARC runners only take container jobs. Same image as release.yml.
+    container: node:24-bookworm
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Opted out
+        if: contains(github.event.pull_request.labels.*.name, 'no-changeset')
+        run: echo "Labelled no-changeset; nothing to check."
+
+      - uses: actions/checkout@v4
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-changeset') }}
+        with:
+          fetch-depth: 0
+
+      - name: Check for a changeset
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-changeset') }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # The checkout belongs to the runner's user, not the container's, and
+          # git refuses to work in it ("dubious ownership") until told it's fine.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+
+          # Files that end up in the plugin or the app.
+          shipping=$(git diff --name-only "$base" "$HEAD_SHA" -- \
+            packages/core/src packages/core/package.json \
+            packages/obsidian-plugin/src packages/obsidian-plugin/package.json \
+            packages/obsidian-plugin/styles.css packages/obsidian-plugin/esbuild.config.mjs \
+            packages/tauri-app/src packages/tauri-app/src-tauri packages/tauri-app/package.json \
+            packages/tauri-app/index.html packages/tauri-app/vite.config.ts \
+            package-lock.json)
+
+          # A changeset this PR adds or edits. README.md is the guide, not one.
+          changesets=$(git diff --name-only --diff-filter=AM "$base" "$HEAD_SHA" -- \
+            '.changeset/*.md' ':!.changeset/README.md')
+
+          if [ -z "$shipping" ]; then
+            echo "No shipping code changed; no changeset needed."
+            exit 0
+          fi
+
+          if [ -n "$changesets" ]; then
+            echo "Changeset found:"
+            echo "$changesets"
+            exit 0
+          fi
+
+          echo "This PR changes code that ships in the plugin or the app:"
+          echo "$shipping" | head -20
+          echo
+          echo "::error title=Missing changeset::This PR changes shipping code but adds no changeset. Add one (npx changeset, rules in .changeset/README.md), or if the PR really ships nothing a user receives, opt out with: gh pr edit $PR_NUMBER --add-label no-changeset"
+          exit 1
