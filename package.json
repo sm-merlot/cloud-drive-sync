@@ -6,9 +6,12 @@
 	],
 	"scripts": {
 		"build:obsidian": "npm run build --workspace=packages/obsidian-plugin",
-		"test": "npm run test --workspaces --if-present"
+		"test": "npm run test --workspaces --if-present",
+		"version": "changeset version && node scripts/sync-versions.js",
+		"tag": "node scripts/create-tags.js"
 	},
 	"devDependencies": {
+		"@changesets/cli": "^3.1.0",
 		"@types/node": "^22.0.0",
 		"linkedom": "^0.18.15",
 		"typescript": "5.8.3",

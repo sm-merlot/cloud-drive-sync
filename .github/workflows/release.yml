@@ -1,0 +1,104 @@
+name: Release
+
+# Keeps a "chore: version packages" PR open with the pending changesets.
+# Merging it bumps the versions (scripts/sync-versions.js copies them into the
+# plugin's manifest.json/versions.json and the app's tauri.conf.json) and
+# writes the changelogs; the next run tags the new versions and publishes them.
+#
+# A tag pushed with GITHUB_TOKEN starts no workflow, so this run calls the
+# release workflows itself for each tag it created. Pushing a tag by hand
+# still runs them the usual way.
+on:
+  push:
+    branches: [main]
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  version:
+    runs-on: homelab-1gb
+    # The ARC runners only take container jobs. The full Debian image, since
+    # changesets needs git.
+    container: node:24-bookworm
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      plugin_tag: ${{ steps.tags.outputs.plugin_tag }}
+      app_tag: ${{ steps.tags.outputs.app_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The checkout belongs to the runner's user, not the container's, and git
+      # refuses to work in it ("dubious ownership") until told it's fine.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - run: npm ci
+
+      - uses: changesets/action@v2
+        id: changesets
+        with:
+          version-script: npm run version
+          commit-message: 'chore: version packages'
+          pr-title: 'chore: version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # No changesets pending: either nothing changed, or this push is the
+      # Version Packages merge. Tag whatever version has no tag yet.
+      - name: Tag new versions
+        id: tags
+        if: steps.changesets.outputs.has-changesets == 'false'
+        run: npm run tag
+
+      # The bot authors the version PR, and a PR opened with GITHUB_TOKEN starts
+      # no workflows, so Request review never sees it. Assign Scott and request
+      # his review here so it shows in his default PR view.
+      - name: Assign the version PR to Scott and request his review
+        if: steps.changesets.outputs.pr-number != ''
+        continue-on-error: true
+        uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.changesets.outputs.pr-number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const number = Number(process.env.PR_NUMBER);
+            await github.rest.issues.addAssignees({
+              owner,
+              repo,
+              issue_number: number,
+              assignees: ['scme0'],
+            });
+            await github.rest.pulls.requestReviewers({
+              owner,
+              repo,
+              pull_number: number,
+              reviewers: ['scme0'],
+            });
+
+  obsidian-plugin:
+    needs: version
+    if: needs.version.outputs.plugin_tag != ''
+    uses: ./.github/workflows/obsidian-plugin-release.yml
+    with:
+      tag: ${{ needs.version.outputs.plugin_tag }}
+    secrets: inherit
+    permissions:
+      contents: write
+
+  tauri-app:
+    needs: version
+    if: needs.version.outputs.app_tag != ''
+    uses: ./.github/workflows/tauri-app-release.yml
+    with:
+      tag: ${{ needs.version.outputs.app_tag }}
+    secrets: inherit
+    permissions:
+      contents: write

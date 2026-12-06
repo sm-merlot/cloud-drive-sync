@@ -6,7 +6,9 @@
   ],
   "description": [
     "Renovate runs from the home repo's workflow (sm-merlot/home, .github/workflows/renovate.yml) as the merlot-renovate app, hourly; this file decides what it does here.",
-    "Updates are batched once a week, one PR per ecosystem for minor and patch, and one PR per major. Security fixes from GitHub's vulnerability alerts open straight away."
+    "Updates are batched once a week, one PR per ecosystem for minor and patch, and one PR per major. Security fixes from GitHub's vulnerability alerts open straight away.",
+    "Minor, patch and digest PRs automerge once every check passes (Renovate checks the status itself: platformAutomerge is off, as main has no branch protection to hold a native automerge back). Majors wait to be read.",
+    "Each PR that touches shipping code gets a patch changeset from scripts/renovate-changeset.js (postUpgradeTasks), so it passes the changeset check and lands in the next Version Packages PR, which Scott merges to release. home's renovate workflow allows that command (RENOVATE_ALLOWED_COMMANDS)."
   ],
   "timezone": "Europe/Paris",
   "schedule": [
@@ -17,7 +19,26 @@
   "labels": [
     "dependencies"
   ],
+  "platformAutomerge": false,
+  "postUpgradeTasks": {
+    "commands": [
+      "node scripts/renovate-changeset.js {{{branchName}}}"
+    ],
+    "fileFilters": [
+      ".changeset/*.md"
+    ],
+    "executionMode": "branch"
+  },
   "packageRules": [
+    {
+      "description": "Minor, patch and digest updates merge themselves once every check passes.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "automerge": true
+    },
     {
       "description": "Every major gets its own PR and waits to be read.",
       "matchUpdateTypes": [
