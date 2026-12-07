@@ -1,6 +1,8 @@
 name: Release
 
 # Keeps a "chore: version packages" PR open with the pending changesets.
+# It is a draft: comment /release on it to merge it (release-command.yml,
+# shared from sm-merlot/.github), which then starts this workflow by hand.
 # Merging it bumps the versions (scripts/sync-versions.js copies them into the
 # plugin's manifest.json/versions.json and the app's tauri.conf.json) and
 # writes the changelogs; the next run tags the new versions and publishes them.
@@ -11,6 +13,9 @@ name: Release
 on:
   push:
     branches: [main]
+  # Started by /release (release-command.yml) after it merges the version PR:
+  # that merge is made with GITHUB_TOKEN, whose pushes start no workflows.
+  workflow_dispatch:
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
@@ -57,31 +62,15 @@ jobs:
         if: steps.changesets.outputs.has-changesets == 'false'
         run: npm run tag
 
-      # The bot authors the version PR, and a PR opened with GITHUB_TOKEN starts
-      # no workflows, so Request review never sees it. Assign Scott and request
-      # his review here so it shows in his default PR view.
-      - name: Assign the version PR to Scott and request his review
+      # Keeps the version PR a draft, says on it how to ship it (/release),
+      # and assigns it to Scott with a review request so it shows in his list.
+      # Never holds up a release.
+      - name: Version PR
         if: steps.changesets.outputs.pr-number != ''
         continue-on-error: true
-        uses: actions/github-script@v9
-        env:
-          PR_NUMBER: ${{ steps.changesets.outputs.pr-number }}
+        uses: sm-merlot/.github/version-pr@f9c2ba38c9880088db5aca03d32cf3e31f833c4f # v1.0.0
         with:
-          script: |
-            const { owner, repo } = context.repo;
-            const number = Number(process.env.PR_NUMBER);
-            await github.rest.issues.addAssignees({
-              owner,
-              repo,
-              issue_number: number,
-              assignees: ['scme0'],
-            });
-            await github.rest.pulls.requestReviewers({
-              owner,
-              repo,
-              pull_number: number,
-              reviewers: ['scme0'],
-            });
+          pr-number: ${{ steps.changesets.outputs.pr-number }}
 
   obsidian-plugin:
     needs: version
