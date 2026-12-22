@@ -18,7 +18,8 @@
 				"height": 680,
 				"resizable": false,
 				"maximizable": false,
-				"visible": true
+				"visible": true,
+				"backgroundThrottling": "disabled"
 			}
 		],
 		"security": {
