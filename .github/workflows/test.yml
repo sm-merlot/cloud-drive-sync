@@ -36,6 +36,9 @@ jobs:
       - name: Obsidian plugin tests
         run: npm test --workspace=packages/obsidian-plugin
 
+      - name: Tauri app tests
+        run: npm test --workspace=packages/tauri-app
+
       - name: Integration tests (real rclone serve s3)
         run: scripts/integration-s3.sh
 

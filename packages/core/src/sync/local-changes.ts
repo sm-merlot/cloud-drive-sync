@@ -7,7 +7,7 @@
 // Anything uncertain counts as changed. A needless sync is cheap, a dropped
 // edit is not.
 
-import type { LocalFileEntry, LocalFileSystem } from "../fs/local-file-system";
+import type { LocalFileEntry, LocalFileSystem, LocalTree } from "../fs/local-file-system";
 import type { SyncFileRecord } from "../types";
 import type { SyncStateStore } from "./sync-state";
 import { FOLDER_SENTINEL } from "../util/constants";
@@ -45,4 +45,15 @@ export async function pathsToSync(
 		// went. There is nothing to send.
 	}
 	return out;
+}
+
+// Whether a whole folder is exactly what the records describe: nothing added,
+// edited or deleted since the last sync.
+export function treeMatchesRecords(tree: LocalTree, store: SyncStateStore): boolean {
+	if (store.lastSyncTime === 0) return false;
+	for (const f of tree.files) if (!fileMatches(f, store.getRecord(f.path))) return false;
+	for (const p of tree.folders) if (store.getRecord(p)?.contentHash !== FOLDER_SENTINEL) return false;
+	// Every entry has its own record, so any record left over is for something
+	// that is gone.
+	return store.getAllTrackedPaths().length === tree.files.length + tree.folders.length;
 }

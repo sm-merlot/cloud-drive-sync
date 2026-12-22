@@ -5,7 +5,8 @@
 	"scripts": {
 		"dev": "tauri dev",
 		"build": "tauri build",
-		"tauri": "tauri"
+		"tauri": "tauri",
+		"test": "vitest run"
 	},
 	"dependencies": {
 		"@cloud-drive-sync/core": "*",
