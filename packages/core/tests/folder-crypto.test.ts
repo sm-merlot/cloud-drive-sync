@@ -200,9 +200,13 @@ describe("names", () => {
 	it("a tampered segment fails authentication", async () => {
 		const { keys } = await createKeyFile("pw", FAST);
 		const seg = await encryptName(keys, "Journal", "note.md");
-		const last = seg[seg.length - 1] === "a" ? "b" : "a";
-		const tampered = seg.slice(0, -2) + last + seg.slice(-1);
-		await expect(decryptName(keys, "Journal", tampered)).rejects.toThrow();
+		// Every position, each time with a character that differs from the one
+		// it replaces: the segment is random, so a fixed replacement would
+		// sometimes put the same character back and tamper with nothing.
+		for (let i = 0; i < seg.length; i++) {
+			const tampered = seg.slice(0, i) + (seg[i] === "a" ? "b" : "a") + seg.slice(i + 1);
+			await expect(decryptName(keys, "Journal", tampered), `position ${i}`).rejects.toThrow();
+		}
 	});
 
 	it("junk names fail", async () => {
