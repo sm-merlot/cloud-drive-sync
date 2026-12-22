@@ -6,6 +6,7 @@ export * from "./http/http-client";
 export * from "./fs/local-file-system";
 export * from "./sync/sync-state";
 export * from "./sync/sync-engine";
+export * from "./sync/local-changes";
 export * from "./sync/sync-ui-port";
 export * from "./util/path";
 export * from "./util/hash";

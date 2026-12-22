@@ -33,6 +33,9 @@ jobs:
       - name: Core tests
         run: npm test --workspace=packages/core
 
+      - name: Obsidian plugin tests
+        run: npm test --workspace=packages/obsidian-plugin
+
       - name: Integration tests (real rclone serve s3)
         run: scripts/integration-s3.sh
 

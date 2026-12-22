@@ -8,14 +8,12 @@ import { computeMD5 } from "../util/hash";
 import { getFileName, getParentPath, guessMimeType, isDotPath, shouldExclude } from "../util/path";
 import { merge2way } from "../util/merge";
 import { isLineMergeable } from "../util/binary-guard";
-import { HASH_VERIFY_THRESHOLD_BYTES, MULTIPART_THRESHOLD_BYTES } from "../util/constants";
+import { FOLDER_SENTINEL, HASH_VERIFY_THRESHOLD_BYTES, MULTIPART_THRESHOLD_BYTES } from "../util/constants";
 import { CONTENT_OVERHEAD_BYTES, type FolderKeyFile } from "../crypto/folder-crypto";
 import { isAtRestFile } from "../crypto/at-rest";
 import type { AtRestCodec, AtRestFileCodec } from "./at-rest-session";
 import { EncryptionAdmin, EncryptionAdminError, type EncryptionAdminOptions, type EncryptionProbe } from "./encryption-admin";
 import { FolderEncryption, type EncryptionSettings, type LockedFolder } from "./folder-encryption";
-
-const FOLDER_SENTINEL = "__folder__";
 
 // Multipart-uploaded objects carry an ETag of the form "<hex>-<partCount>",
 // which is NOT a whole-file MD5 — never hash-compare against those.

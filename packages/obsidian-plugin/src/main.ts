@@ -10,6 +10,7 @@ import {
 	convertFolderToPlaintext,
 	createKeyFile,
 	isDotPath,
+	pathsToSync,
 	reencryptAtRestFolder,
 	unlockKeyFile,
 	type FolderKeyFile,
@@ -249,10 +250,21 @@ export default class CloudSyncPlugin extends Plugin {
 		if (!engine) return;
 
 		this.syncInFlight = true;
-		this.updateStatusBar("syncing");
-		this.updateRibbon("syncing");
 		try {
-			const result = await engine.syncPaths(paths);
+			// The vault reports files a sync wrote the same way as the user's
+			// edits. Keep only what no longer matches its sync record, or every
+			// sync that downloads something is followed by one with nothing to do.
+			const changed = await pathsToSync(
+				paths,
+				new SyncStateStore(this.settings.syncState, () => this.saveSettings()),
+				new ObsidianLocalFileSystem(this.app),
+				"",
+			);
+			if (changed.size === 0) return;
+
+			this.updateStatusBar("syncing");
+			this.updateRibbon("syncing");
+			const result = await engine.syncPaths(changed);
 			this.noteLockedFolders(result.lockedFolders);
 			await this.atRest.onSynced(this.unlockCache, result.atRestFolders);
 			this.reportTooBig(result, false);

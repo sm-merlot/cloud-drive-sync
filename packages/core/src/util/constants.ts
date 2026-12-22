@@ -1,3 +1,6 @@
+// contentHash of a tracked folder's sync record
+export const FOLDER_SENTINEL = "__folder__";
+
 // Above this, a suspected-change is trusted from mtime+size alone instead of
 // spending an extra full-file read to hash-verify it — for large files that
 // verification read (not the unavoidable transfer read) is the costly part.

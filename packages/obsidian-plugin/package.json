@@ -6,6 +6,7 @@
 	"private": true,
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
+		"test": "vitest run",
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
 	},
 	"dependencies": {
