@@ -1,7 +1,7 @@
 import { RemoteNotFoundError } from "../providers/cloud-provider";
 import type { CloudProvider } from "../providers/cloud-provider";
 import type { SyncStateStore } from "./sync-state";
-import type { ConflictStrategy, RemoteFileInfo, SyncAction } from "../types";
+import type { ConflictStrategy, RemoteFileInfo, SyncAction, SyncFileRecord } from "../types";
 import type { LocalFileEntry, LocalFileSystem } from "../fs/local-file-system";
 import type { FirstSyncStrategy, SyncIssue, SyncIssueResolution, SyncUIPort } from "./sync-ui-port";
 import { computeMD5 } from "../util/hash";
@@ -166,6 +166,7 @@ export class SyncEngine {
 			// 3. Compute actions
 			this.progress("Planning...");
 			await this.healStaleLocalModTimes(localMap);
+			await this.recordIdenticalFiles(localMap, remoteMap);
 			const preIssues: SyncIssue[] = [];
 			const actions = this.dropTooBig(
 				this.guardAtRest(this.computeActions(localMap, remoteMap, preIssues), preIssues),
@@ -345,6 +346,7 @@ export class SyncEngine {
 
 			// Phase 2: file actions
 			await this.healStaleLocalModTimes(localMap);
+			await this.recordIdenticalFiles(localMap, remoteMap);
 			const actions: SyncAction[] = [];
 			const preIssues: SyncIssue[] = [];
 			for (const path of paths) {
@@ -554,6 +556,51 @@ export class SyncEngine {
 			record.size = bytes.byteLength;
 			this.stateStore.setRecord(path, record);
 		}
+	}
+
+	// A file on both sides with no record (a folder paired with a bucket that
+	// already has the files): when the bytes match, record it as in sync, so no
+	// strategy transfers it. Only a whole-file MD5 counts as proof. Anything
+	// else is left to the conflict strategy. No HASH_VERIFY_THRESHOLD_BYTES
+	// here: without this read, most strategies would transfer the whole file.
+	private async recordIdenticalFiles(
+		localMap: Map<string, LocalFileEntry>,
+		remoteMap: Map<string, RemoteFileInfo>,
+	): Promise<void> {
+		for (const [path, local] of localMap) {
+			const remote = remoteMap.get(path);
+			if (!remote || this.fileRecord(path)) continue;
+			// Encrypted: the ETag is the ciphertext's, so it can't be compared
+			if (!remote.md5Checksum || isMultipartEtag(remote.md5Checksum) || this.isEncrypted(path)) continue;
+			if (remote.size !== undefined && remote.size !== local.size) continue;
+			if (this.isTooBig(local.size)) continue;
+
+			let bytes: Uint8Array;
+			try {
+				bytes = await this.fs.readFile(this.root, path);
+			} catch {
+				continue; // unreadable now: the planned action reports it
+			}
+			const contentHash = computeMD5(toArrayBuffer(bytes));
+			if (contentHash !== remote.md5Checksum) continue;
+
+			this.stateStore.setRecord(path, {
+				vaultPath: path,
+				remoteId: remote.id,
+				remoteFolderId: remote.parentId,
+				localModTime: local.mtimeMs,
+				remoteModTime: remote.modifiedTime,
+				contentHash,
+				size: bytes.byteLength,
+			});
+		}
+	}
+
+	// The path's record, unless it is a folder's (a file now exists where a
+	// folder was tracked)
+	private fileRecord(path: string): SyncFileRecord | undefined {
+		const record = this.stateStore.getRecord(path);
+		return record?.contentHash === FOLDER_SENTINEL ? undefined : record;
 	}
 
 	// Encrypted files: contentHash is the plaintext MD5 and the ETag is the
@@ -1288,20 +1335,27 @@ export class SyncEngine {
 			}
 
 			case "update-remote": {
+				// mtime from before the read: an edit made during the upload must
+				// look newer than the record, or it would never be uploaded
+				const entry = localMap.get(action.vaultPath) ?? await this.fs.statFile(this.root, action.vaultPath);
 				const bytes = await this.fs.readFile(this.root, action.vaultPath);
 				const out = await this.prepareUpload(action.vaultPath, bytes);
 				const mimeType = guessMimeType(action.vaultPath);
 				await this.provider.updateFile(action.remoteId, out.content, mimeType);
 				const hash = computeMD5(toArrayBuffer(bytes));
-				const fresh = await this.fs.statFile(this.root, action.vaultPath);
 
-				const record = this.stateStore.getRecord(action.vaultPath)!;
-				record.localModTime = fresh?.mtimeMs ?? localMap.get(action.vaultPath)?.mtimeMs ?? Date.now();
-				record.remoteModTime = Date.now();
-				record.contentHash = hash;
-				record.size = bytes.byteLength;
-				record.remoteHash = out.remoteHash;
-				this.stateStore.setRecord(action.vaultPath, record);
+				// No record yet when the file was on both sides at first contact
+				this.stateStore.setRecord(action.vaultPath, {
+					vaultPath: action.vaultPath,
+					remoteId: action.remoteId,
+					remoteFolderId: remoteMap.get(action.vaultPath)?.parentId
+						?? this.fileRecord(action.vaultPath)?.remoteFolderId ?? "",
+					localModTime: entry?.mtimeMs ?? 0,
+					remoteModTime: Date.now(),
+					contentHash: hash,
+					size: bytes.byteLength,
+					remoteHash: out.remoteHash,
+				});
 				return true;
 			}
 
@@ -1309,13 +1363,13 @@ export class SyncEngine {
 				const remote = remoteMap.get(action.vaultPath)!;
 				const content = await this.downloadPlain(remote);
 				const hash = computeMD5(content);
-				const record = this.stateStore.getRecord(action.vaultPath)!;
+				const record = this.fileRecord(action.vaultPath);
 				const encrypted = this.isEncrypted(action.vaultPath);
 
 				// Another device re-uploaded identical plaintext (new nonce,
 				// new ETag). Rewriting it would bump the local mtime and can
 				// start a cross-device loop; just note the new ciphertext.
-				if (encrypted && hash === record.contentHash) {
+				if (record && encrypted && hash === record.contentHash) {
 					record.remoteModTime = remote.modifiedTime;
 					record.remoteHash = remote.md5Checksum;
 					this.stateStore.setRecord(action.vaultPath, record);
@@ -1325,12 +1379,17 @@ export class SyncEngine {
 				await this.fs.writeFile(this.root, action.vaultPath, new Uint8Array(content));
 				const fresh = await this.fs.statFile(this.root, action.vaultPath);
 
-				record.localModTime = fresh?.mtimeMs ?? Date.now();
-				record.remoteModTime = remote.modifiedTime;
-				record.contentHash = hash;
-				record.size = content.byteLength;
-				record.remoteHash = encrypted ? remote.md5Checksum : undefined;
-				this.stateStore.setRecord(action.vaultPath, record);
+				// No record yet when the file was on both sides at first contact
+				this.stateStore.setRecord(action.vaultPath, {
+					vaultPath: action.vaultPath,
+					remoteId: action.remoteId,
+					remoteFolderId: remote.parentId,
+					localModTime: fresh?.mtimeMs ?? Date.now(),
+					remoteModTime: remote.modifiedTime,
+					contentHash: hash,
+					size: content.byteLength,
+					remoteHash: encrypted ? remote.md5Checksum : undefined,
+				});
 				return true;
 			}
 
