@@ -8,7 +8,7 @@ import { S3Provider, SyncStateStore, SyncEngine, type ConflictStrategy, type Syn
 import { TauriHttpClient } from "./http/tauri-http-client";
 import { TauriLocalFileSystem } from "./fs/tauri-local-fs";
 import { TauriSyncUI } from "./sync/tauri-sync-ui";
-import { watchForStableChanges } from "./fs/watch-stable";
+import { PairWatchers } from "./sync/pair-watchers";
 import {
 	loadSettings, saveSettings, loadSyncState, saveSyncState, deleteSyncState,
 	newPairId, DEFAULT_CONFLICT_STRATEGY, type SyncPair, type TauriAppSettings,
@@ -42,9 +42,16 @@ let pendingUpdate: PendingUpdate = null;
 let updating = false;
 
 let settings: TauriAppSettings;
-let stopWatchers: Array<() => void> = [];
 let syncIntervalId: ReturnType<typeof setInterval> | null = null;
 let syncing = false;
+const watchers = new PairWatchers({
+	fs: new TauriLocalFileSystem(),
+	loadState: loadSyncState,
+	isSyncing: () => syncing,
+	// A change under any watched folder triggers a full multi-pair sync:
+	// simple, and pairs are independent so ordering doesn't matter.
+	sync: () => void runSync(),
+});
 let bucketNames: string[] = [];
 let bucketsLoaded = false;
 
@@ -305,21 +312,12 @@ async function runSync(): Promise<void> {
 		setStatus(parts.length ? `Synced: ${parts.join(", ")}` : "Everything up to date", total.failures);
 	} finally {
 		syncing = false;
+		watchers.syncFinished();
 	}
 }
 
-async function restartWatchers(): Promise<void> {
-	for (const stop of stopWatchers) stop();
-	stopWatchers = [];
-	if (settings.paused) return;
-	const fs = new TauriLocalFileSystem();
-	for (const pair of settings.pairs) {
-		if (!pair.localFolder) continue;
-		// A change under any watched folder triggers a full multi-pair sync —
-		// simple, and pairs are independent so ordering doesn't matter.
-		const stop = await watchForStableChanges(pair.localFolder, fs, () => void runSync());
-		stopWatchers.push(stop);
-	}
+function restartWatchers(): Promise<void> {
+	return watchers.restart(settings.paused ? [] : settings.pairs);
 }
 
 function restartInterval(): void {

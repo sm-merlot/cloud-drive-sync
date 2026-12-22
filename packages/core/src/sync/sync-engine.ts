@@ -2,7 +2,7 @@ import { RemoteNotFoundError } from "../providers/cloud-provider";
 import type { CloudProvider } from "../providers/cloud-provider";
 import type { SyncStateStore } from "./sync-state";
 import type { ConflictStrategy, RemoteFileInfo, SyncAction, SyncFileRecord } from "../types";
-import type { LocalFileEntry, LocalFileSystem } from "../fs/local-file-system";
+import { listTree, type LocalFileEntry, type LocalFileSystem } from "../fs/local-file-system";
 import type { FirstSyncStrategy, SyncIssue, SyncIssueResolution, SyncUIPort } from "./sync-ui-port";
 import { computeMD5 } from "../util/hash";
 import { getFileName, getParentPath, guessMimeType, isDotPath, shouldExclude } from "../util/path";
@@ -153,11 +153,12 @@ export class SyncEngine {
 			// 2. Gather local state
 			this.progress("Listing local files...");
 			const localMap = new Map<string, LocalFileEntry>();
-			for (const f of await this.fs.listFiles(this.root)) {
+			const tree = await listTree(this.fs, this.root);
+			for (const f of tree.files) {
 				if (!this.shouldSkip(f.path)) localMap.set(f.path, f);
 			}
 			const localFolderPaths = new Set<string>();
-			for (const p of await this.fs.listFolders(this.root)) {
+			for (const p of tree.folders) {
 				if (!this.shouldSkip(p)) localFolderPaths.add(p);
 			}
 

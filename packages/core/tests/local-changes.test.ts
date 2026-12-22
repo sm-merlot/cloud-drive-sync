@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { listTree } from "../src/fs/local-file-system";
 import { SyncEngine } from "../src/sync/sync-engine";
-import { pathsToSync } from "../src/sync/local-changes";
+import { pathsToSync, treeMatchesRecords } from "../src/sync/local-changes";
 import type { SyncStateStore } from "../src/sync/sync-state";
 import { FakeLocalFs, FakeUI, makeState, record, type FakeProvider } from "./helpers/fakes";
 import { makeProvider, text, tick, useFakeClock } from "./helpers/encryption-world";
@@ -79,5 +80,41 @@ describe("pathsToSync", () => {
 		fs.files.set("new.md", fs.files.get("old.md")!);
 		fs.files.delete("old.md");
 		expect(await pending("old.md", "new.md")).toEqual(["old.md", "new.md"]);
+	});
+});
+
+describe("treeMatchesRecords", () => {
+	useFakeClock();
+
+	it("is true right after a sync and false after any single change", async () => {
+		const fs = new FakeLocalFs();
+		const provider = makeProvider();
+		const store = makeState().store;
+		provider.setObject("a.md", "AAAA", tick());
+		provider.setObject("b.md", "b", tick());
+		fs.folders.add("Folder");
+		const matches = async () => treeMatchesRecords(await listTree(fs, "/r"), store);
+		expect(await matches()).toBe(false);
+		await new SyncEngine(fs, "/r", provider, store, new FakeUI(), { conflictStrategy: "prompt", excludePatterns: [] }).sync();
+		expect(await matches()).toBe(true);
+
+		const a = fs.files.get("a.md")!;
+		fs.setFile("a.md", "BBBB", tick());
+		expect(await matches()).toBe(false); // same-size edit
+		fs.files.delete("a.md");
+		expect(await matches()).toBe(false); // delete
+		fs.files.set("renamed.md", a);
+		expect(await matches()).toBe(false); // rename: same number of files
+		fs.files.delete("renamed.md");
+		fs.files.set("a.md", a);
+		expect(await matches()).toBe(true);
+		fs.folders.add("New");
+		expect(await matches()).toBe(false);
+		fs.folders.delete("New");
+		fs.folders.delete("Folder");
+		expect(await matches()).toBe(false);
+		fs.folders.add("Folder");
+		store.lastSyncTime = 0;
+		expect(await matches()).toBe(false); // never synced
 	});
 });
