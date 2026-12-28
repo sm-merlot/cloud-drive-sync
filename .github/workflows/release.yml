@@ -68,7 +68,7 @@ jobs:
       - name: Version PR
         if: steps.changesets.outputs.pr-number != ''
         continue-on-error: true
-        uses: sm-merlot/.github/version-pr@f9c2ba38c9880088db5aca03d32cf3e31f833c4f # v1.0.0
+        uses: sm-merlot/.github/version-pr@e3374a4b69fe341d7678906b93e428e2f4a52926 # v1.1.0
         with:
           pr-number: ${{ steps.changesets.outputs.pr-number }}
 

@@ -21,6 +21,6 @@ permissions:
 
 jobs:
   release:
-    uses: sm-merlot/.github/.github/workflows/release-command.yml@f9c2ba38c9880088db5aca03d32cf3e31f833c4f # v1.0.0
+    uses: sm-merlot/.github/.github/workflows/release-command.yml@e3374a4b69fe341d7678906b93e428e2f4a52926 # v1.1.0
     with:
       dispatch: release.yml
